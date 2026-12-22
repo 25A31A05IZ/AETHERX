@@ -1,0 +1,334 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumberRange(data, key, minVal, maxVal) {
+      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptStringList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= 600))
+      );
+    }
+
+    // Validation Blueprint: Farmer Profile (strict PII isolation)
+    function isValidFarmerProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'mobileNumber', 'state', 'district',
+          'village', 'preferredLanguage', 'landAreaAcres', 'mainCrops',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isOptString(data, 'mobileNumber', 20) &&
+        isOptString(data, 'state', 80) &&
+        isOptString(data, 'district', 80) &&
+        isOptString(data, 'village', 100) &&
+        data.preferredLanguage is string && data.preferredLanguage.size() >= 2 && data.preferredLanguage.size() <= 12 &&
+        isOptNumberRange(data, 'landAreaAcres', 0, 100000) &&
+        isOptStringList(data, 'mainCrops', 10);
+    }
+
+    // Validation Blueprint: Saved Field Location
+    function isValidSavedField(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'latitude', 'longitude', 'source', 'consentGranted', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'name', 'latitude', 'longitude', 'accuracyMeters',
+          'village', 'mandal', 'district', 'state', 'source',
+          'consentGranted', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        isOptNumberRange(data, 'accuracyMeters', 0, 100000) &&
+        isOptString(data, 'village', 100) &&
+        isOptString(data, 'mandal', 100) &&
+        isOptString(data, 'district', 80) &&
+        isOptString(data, 'state', 80) &&
+        (data.source in ['gps', 'manual']) &&
+        data.consentGranted is bool;
+    }
+
+    // Validation Blueprint: Soil Analysis Record
+    function isValidSoilRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'cropType', 'dataSource', 'soilType', 'soilTypeSource', 'fertilityStatus', 'createdAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'locationLabel', 'latitude', 'longitude', 'cropType',
+          'growthStage', 'dataSource', 'soilType', 'soilTypeSource',
+          'fertilityStatus', 'ph', 'nitrogen', 'phosphorus', 'potassium',
+          'organicMatterPercent', 'labUnit', 'visualObservations',
+          'recommendations', 'uncertaintyNote', 'languageCode', 'fileName',
+          'createdAt'
+        ]) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isOptString(data, 'locationLabel', 200) &&
+        isOptNumberRange(data, 'latitude', -90, 90) &&
+        isOptNumberRange(data, 'longitude', -180, 180) &&
+        data.cropType is string && data.cropType.size() >= 1 && data.cropType.size() <= 60 &&
+        isOptString(data, 'growthStage', 40) &&
+        (data.dataSource in ['photo_only', 'lab_test', 'combined']) &&
+        (data.soilType in ['Sandy', 'Clay', 'Silt', 'Loamy', 'Unknown']) &&
+        (data.soilTypeSource in ['visual_estimate', 'lab_measured', 'unknown']) &&
+        (data.fertilityStatus in ['Fertile', 'Moderately Fertile', 'Low Fertility', 'Soil Testing Required']) &&
+        isOptNumberRange(data, 'ph', 0, 14) &&
+        isOptNumberRange(data, 'nitrogen', 0, 10000) &&
+        isOptNumberRange(data, 'phosphorus', 0, 10000) &&
+        isOptNumberRange(data, 'potassium', 0, 10000) &&
+        isOptNumberRange(data, 'organicMatterPercent', 0, 100) &&
+        isOptString(data, 'labUnit', 40) &&
+        isOptStringList(data, 'visualObservations', 10) &&
+        isOptStringList(data, 'recommendations', 10) &&
+        isOptString(data, 'uncertaintyNote', 600) &&
+        isOptString(data, 'languageCode', 12) &&
+        isOptString(data, 'fileName', 160);
+    }
+
+    // Validation Blueprint: Water Management Record
+    function isValidWaterRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'cropType', 'fieldAreaAcres', 'soilType', 'supplyStatus', 'requirementSource', 'createdAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'cropType', 'fieldAreaAcres', 'soilType', 'growthStage',
+          'irrigationMethod', 'lastIrrigationDate', 'waterSuppliedUnit',
+          'waterSuppliedValue', 'waterSuppliedMm', 'estimatedRequiredMm',
+          'estimatedRequiredLitres', 'differenceMm', 'soilMoisturePercent',
+          'rainfallMm', 'supplyStatus', 'requirementSource',
+          'recommendations', 'languageCode', 'createdAt'
+        ]) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.cropType is string && data.cropType.size() >= 1 && data.cropType.size() <= 60 &&
+        data.fieldAreaAcres is number && data.fieldAreaAcres > 0 && data.fieldAreaAcres <= 100000 &&
+        (data.soilType in ['Sandy', 'Clay', 'Silt', 'Loamy', 'Unknown']) &&
+        isOptString(data, 'growthStage', 40) &&
+        isOptString(data, 'irrigationMethod', 40) &&
+        isOptString(data, 'lastIrrigationDate', 30) &&
+        (!( 'waterSuppliedUnit' in data) || data.waterSuppliedUnit in ['litres', 'mm']) &&
+        isOptNumberRange(data, 'waterSuppliedValue', 0, 100000000) &&
+        isOptNumberRange(data, 'waterSuppliedMm', 0, 5000) &&
+        isOptNumberRange(data, 'estimatedRequiredMm', 0, 5000) &&
+        isOptNumberRange(data, 'estimatedRequiredLitres', 0, 1000000000) &&
+        isOptNumberRange(data, 'differenceMm', -5000, 5000) &&
+        isOptNumberRange(data, 'soilMoisturePercent', 0, 100) &&
+        isOptNumberRange(data, 'rainfallMm', 0, 2000) &&
+        (data.supplyStatus in ['Water Supplied', 'No Irrigation Recorded', 'Insufficient Data', 'Monitoring Required']) &&
+        (data.requirementSource in ['estimated_weather', 'estimated_baseline', 'insufficient_data']) &&
+        isOptStringList(data, 'recommendations', 10) &&
+        isOptString(data, 'languageCode', 12);
+    }
+
+    // Validation Blueprint: Crop Photo Analysis Metadata (no base64 blobs)
+    function isValidCropAnalysisMeta(data, userId) {
+      return data.keys().hasAll(['ownerId', 'cropType', 'problemType', 'visualCondition', 'severity', 'confidenceLevel', 'createdAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'zoneId', 'zoneLabel', 'cropType', 'fileName',
+          'identifiedCrop', 'likelyProblem', 'problemType', 'visualCondition',
+          'severity', 'confidenceLevel', 'confidencePercent', 'healthScore',
+          'summary', 'confirmedObservations', 'possibleCauses',
+          'preventiveMeasures', 'suggestedInspectionSteps', 'uncertainty',
+          'languageCode', 'latitude', 'longitude', 'locationLabel',
+          'createdAt'
+        ]) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isOptString(data, 'zoneId', 80) &&
+        isOptString(data, 'zoneLabel', 120) &&
+        data.cropType is string && data.cropType.size() >= 1 && data.cropType.size() <= 60 &&
+        isOptString(data, 'fileName', 160) &&
+        isOptString(data, 'identifiedCrop', 120) &&
+        isOptString(data, 'likelyProblem', 260) &&
+        (data.problemType in ['none', 'disease', 'pest', 'nutrient_deficiency', 'environmental_stress', 'unclear']) &&
+        (data.visualCondition in ['healthy', 'monitor', 'needs_inspection']) &&
+        (data.severity in ['none', 'low', 'medium', 'high']) &&
+        (data.confidenceLevel in ['low', 'medium', 'high']) &&
+        isOptNumberRange(data, 'confidencePercent', 0, 100) &&
+        isOptNumberRange(data, 'healthScore', 0, 100) &&
+        isOptString(data, 'summary', 1200) &&
+        isOptStringList(data, 'confirmedObservations', 10) &&
+        isOptStringList(data, 'possibleCauses', 10) &&
+        isOptStringList(data, 'preventiveMeasures', 10) &&
+        isOptStringList(data, 'suggestedInspectionSteps', 10) &&
+        isOptString(data, 'uncertainty', 800) &&
+        isOptString(data, 'languageCode', 12) &&
+        isOptNumberRange(data, 'latitude', -90, 90) &&
+        isOptNumberRange(data, 'longitude', -180, 180) &&
+        isOptString(data, 'locationLabel', 200);
+    }
+
+    // Validation Blueprint: Real Sentinel-2 Satellite History Record
+    function isValidSatelliteHistory(data, userId) {
+      return data.keys().hasAll(['ownerId', 'sceneId', 'latitude', 'longitude', 'createdAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'sceneId', 'platform', 'acquisitionDate', 'latitude',
+          'longitude', 'cloudCoverPercent', 'avgNdvi', 'minNdvi', 'maxNdvi',
+          'formula', 'createdAt'
+        ]) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.sceneId is string && data.sceneId.size() >= 1 && data.sceneId.size() <= 180 &&
+        isOptString(data, 'platform', 60) &&
+        isOptString(data, 'acquisitionDate', 40) &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        isOptNumberRange(data, 'cloudCoverPercent', 0, 100) &&
+        isOptNumberRange(data, 'avgNdvi', -1, 1) &&
+        isOptNumberRange(data, 'minNdvi', -1, 1) &&
+        isOptNumberRange(data, 'maxNdvi', -1, 1) &&
+        isOptString(data, 'formula', 40);
+    }
+
+    // Connectivity probe path (read-only, no PII)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow write, list, delete: if false;
+    }
+
+    // Strictly isolated farmer document tree
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidFarmerProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidFarmerProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'email', 'mobileNumber', 'state', 'district',
+          'village', 'preferredLanguage', 'landAreaAcres', 'mainCrops',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Saved field GPS/map locations
+      match /fields/{fieldId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(fieldId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(fieldId) &&
+          isValidSavedField(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(fieldId) &&
+          isValidSavedField(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'latitude', 'longitude', 'accuracyMeters', 'village',
+            'mandal', 'district', 'state', 'source', 'consentGranted',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(fieldId);
+      }
+
+      // Soil analysis records
+      match /soilAnalyses/{recordId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(recordId) &&
+          isValidSoilRecord(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+      }
+
+      // Water management records
+      match /waterRecords/{recordId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(recordId) &&
+          isValidWaterRecord(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+      }
+
+      // Crop photo analysis metadata
+      match /cropAnalyses/{recordId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(recordId) &&
+          isValidCropAnalysisMeta(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(recordId) &&
+          isValidCropAnalysisMeta(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'identifiedCrop', 'likelyProblem', 'summary',
+            'confirmedObservations', 'possibleCauses', 'preventiveMeasures',
+            'suggestedInspectionSteps', 'uncertainty', 'languageCode'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+      }
+
+      // Real Sentinel-2 satellite observation history
+      match /satelliteHistory/{recordId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(recordId) &&
+          isValidSatelliteHistory(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(recordId);
+      }
+    }
+  }
+}
