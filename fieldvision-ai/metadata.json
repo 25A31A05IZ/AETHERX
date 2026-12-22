@@ -1,0 +1,6 @@
+{
+  "name": "FieldVision AI",
+  "description": "AI-powered crop health monitoring dashboard combining sample satellite NDVI indicators and server-side crop photo analysis for agricultural inspection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
